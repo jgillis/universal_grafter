@@ -20,9 +20,9 @@ inputs:
     required: false
     default: ''
   skip_libs:
-    description: 'libaries to ignore (colon-separated parts of filenames)'
+    description: 'Libraries to ignore (colon-separated prefixes or Linux SONAMEs)'
     required: false
-    default: 'libknitro:libhsl:libworhp:libsnopt7:libut:libmex:libmx:libeng:libmadnlp_c:libMad:libmosek64:libxprs:libonnxruntime:libipmc'
+    default: 'libknitro:libhsl:libworhp:libsnopt7:libut:libmex:libmx:libeng:libmadnlp_c:libMad:libmosek64:libxprs:libonnxruntime:libipmc:libconopt:libconopt.so.4'
 runs:
   using: "composite"
   steps:

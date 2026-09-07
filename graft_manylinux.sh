@@ -42,21 +42,18 @@ echo "debug_grafting LD_LIBRARY_PATH: ${LD_LIBRARY_PATH}"
 
 
 
+excludes=()
+IFS=: read -r -a skip_libs <<< "$2"
+for lib in "${skip_libs[@]}"; do
+    [[ $lib == *.so || $lib == *.so.* ]] || lib="${lib}.so"
+    excludes+=(--exclude "$lib")
+done
+
 if [[ $CROSS_TRIPLE == *"aarch64"* ]]; then
-    excludes=""
-    for lib in $(echo $2 | tr ":" "\n")
-    do
-        excludes="$excludes -x ${lib}.so"
-    done
     export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$QEMU_LD_PREFIX/lib
     echo $LD_LIBRARY_PATH
-    $PYTHONDIR/repairwheel $1 -l . $excludes -o /tmp
-    cp /tmp/*.whl $1
+    $PYTHONDIR/repairwheel "$1" -l . "${excludes[@]}" -o /tmp
+    cp /tmp/*.whl "$1"
 else
-    excludes=""
-    for lib in $(echo $2 | tr ":" "\n")
-    do
-        excludes="$excludes --exclude ${lib}.so"
-    done
-    $PYTHONDIR/auditwheel -vv repair -L . $excludes --no-update-tags -w . $1
+    $PYTHONDIR/auditwheel -vv repair -L . "${excludes[@]}" --no-update-tags -w . "$1"
 fi
