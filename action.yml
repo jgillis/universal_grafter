@@ -22,7 +22,7 @@ inputs:
   skip_libs:
     description: 'Libraries to ignore (colon-separated prefixes or Linux SONAMEs)'
     required: false
-    default: 'libknitro:libhsl:libworhp:libsnopt7:libut:libmex:libmx:libeng:libmadnlp_c:libMad:libmosek64:libxprs:libonnxruntime:libipmc:libconopt:libconopt.so.4'
+    default: 'libknitro:libhsl:libworhp:libsnopt7:libut:libmex:libmx:libeng:libmadnlp_c:libMad:libmosek64:libxprs:libonnxruntime:libipmc:libconopt:libconopt.so.4:libonnxruntime.so.1'
 runs:
   using: "composite"
   steps:
