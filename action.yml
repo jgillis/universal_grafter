@@ -3,7 +3,8 @@ description: 'Graft all the shared libraries.'
 inputs:
   source_path:
     description: 'Absolute or relative path'
-    required: true
+    required: false
+    default: ''
   destination_path:
     description: 'Absolute or relative path'
     required: true
@@ -23,13 +24,50 @@ inputs:
     description: 'Libraries to ignore (colon-separated prefixes or Linux SONAMEs)'
     required: false
     default: 'libknitro:libhsl:libworhp:libsnopt7:libut:libmex:libmx:libeng:libmadnlp_c:libMad:libmosek64:libxprs:libonnxruntime:libipmc:libconopt:libconopt.so.4:libonnxruntime.so.1'
-  provided_path:
-    description: 'Already grafted folder whose libraries source_path links against; they are left out and not copied in'
+  install_from:
+    description: 'CMake build folder: install it into destination_path/casadi and graft that, as a stage for provided_path (source_path is not used)'
     required: false
     default: ''
+  provided_path:
+    description: 'Stage made with install_from: only files of source_path that differ from it are grafted, its grafted files are overlaid'
+    required: false
+    default: ''
+outputs:
+  new_files:
+    description: 'With provided_path: file listing the paths (relative to destination_path) that were grafted here rather than taken from the stage'
+    value: ${{ steps.overlay.outputs.new_files }}
 runs:
   using: "composite"
   steps:
+    - name: Resolve paths
+      id: paths
+      run: |
+        if [ -n "${{ inputs.install_from }}" ]; then
+          # Install prefixes may be absolute (baked in at configure time): install with DESTDIR, then pick out the casadi folder
+          prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:PATH=//p' "${{ inputs.install_from }}/CMakeCache.txt")
+          rm -rf .ug-root
+          if [ "${{ inputs.dockcross }}" != none ]; then
+            docker run --rm --env DEFAULT_DOCKCROSS_IMAGE=ghcr.io/jgillis/${{ inputs.dockcross }}:production ghcr.io/jgillis/${{ inputs.dockcross }}:production > .ug-dockcross && chmod +x .ug-dockcross
+            ./.ug-dockcross bash -c 'DESTDIR=/work/.ug-root cmake --install ${{ inputs.install_from }} > /dev/null'
+            rm .ug-dockcross
+          else
+            DESTDIR=$PWD/.ug-root cmake --install "${{ inputs.install_from }}" > /dev/null
+          fi
+          mkdir -p "${{ inputs.destination_path }}"
+          mv ".ug-root$prefix/casadi" "${{ inputs.destination_path }}/casadi" && rm -rf .ug-root
+          python3 ${{ github.action_path }}/stage_overlay.py manifest "${{ inputs.destination_path }}/casadi" "${{ inputs.destination_path }}/manifest.txt"
+          echo "src=${{ inputs.destination_path }}/casadi" >> $GITHUB_OUTPUT
+          echo "dst=${{ inputs.destination_path }}/casadi" >> $GITHUB_OUTPUT
+        elif [ -n "${{ inputs.provided_path }}" ]; then
+          rm -rf .ug-new
+          python3 ${{ github.action_path }}/stage_overlay.py split "${{ inputs.source_path }}" "${{ inputs.provided_path }}/manifest.txt" .ug-new
+          echo "src=.ug-new" >> $GITHUB_OUTPUT
+          echo "dst=.ug-new" >> $GITHUB_OUTPUT
+        else
+          echo "src=${{ inputs.source_path }}" >> $GITHUB_OUTPUT
+          echo "dst=${{ inputs.destination_path }}" >> $GITHUB_OUTPUT
+        fi
+      shell: bash
     # Native grafting env on macOS, even if the caller exported CONDA_SUBDIR for a cross target
     - uses: conda-incubator/setup-miniconda@77236efeba76d591229f44c36f2469426cc33dec
       if: runner.os == 'macOS' && inputs.provided_path == ''
@@ -64,21 +102,21 @@ runs:
     - run: sudo apt update && sudo apt install chrpath -y
       shell: bash
       if: runner.os == 'Linux'
-    - run: chrpath -l -k -r "\$ORIGIN" ${{ inputs.source_path }}/* || echo "failures"
+    - run: chrpath -l -k -r "\$ORIGIN" ${{ steps.paths.outputs.src }}/* || echo "failures"
       shell: bash
       if: runner.os == 'Linux'
     - name: Libraries to skip
       id: skip
       run: |
         skip="${{ inputs.skip_libs }}"
-        [ -n "${{ inputs.provided_path }}" ] && skip="$skip:$(${{ github.action_path }}/provided_libs.sh ${{ inputs.provided_path }})"
+        [ -n "${{ inputs.provided_path }}" ] && skip="$skip:$(${{ github.action_path }}/provided_libs.sh ${{ inputs.provided_path }}/casadi)"
         echo "libs=$skip" >> $GITHUB_OUTPUT
       shell: bash
     - name: Create dummy wheel from {{ inputs.source_path }}
       run: |
-           ls ${{ inputs.source_path }}
-           rm -f ${{ inputs.source_path }}/spral_ssids
-           wheel_name=$(python ${{ github.action_path }}/create_wheel_local.py ${{ inputs.bitness }} ${{ inputs.dockcross }} ${{ inputs.source_path }})
+           ls ${{ steps.paths.outputs.src }}
+           rm -f ${{ steps.paths.outputs.src }}/spral_ssids
+           wheel_name=$(python ${{ github.action_path }}/create_wheel_local.py ${{ inputs.bitness }} ${{ inputs.dockcross }} ${{ steps.paths.outputs.src }})
            echo "wheel_name=$wheel_name" >> $GITHUB_ENV
       shell: bash -el {0}
       id: create-wheel
@@ -97,21 +135,29 @@ runs:
     - name: Extract repaired wheel to {{ inputs.destination_path }}
       if: runner.os != 'macOS' || inputs.provided_path == ''
       run: |
-         unzip ${{ env.wheel_name }} -d ${{ inputs.destination_path }}
-         cp -r ${{ inputs.destination_path }}/dummy/* ${{ inputs.destination_path }}
-         rm -rf ${{ inputs.destination_path }}/dummy ${{ inputs.destination_path }}/dummy-1.0.dist-info
+         unzip ${{ env.wheel_name }} -d ${{ steps.paths.outputs.dst }}
+         cp -r ${{ steps.paths.outputs.dst }}/dummy/* ${{ steps.paths.outputs.dst }}
+         rm -rf ${{ steps.paths.outputs.dst }}/dummy ${{ steps.paths.outputs.dst }}/dummy-1.0.dist-info
       shell: bash
     - name: Repair install names
       if: runner.os == 'macOS' && inputs.provided_path == ''
-      run: python ${{ github.action_path }}/clean_install_name.py ${{ inputs.destination_path }}
+      run: python ${{ github.action_path }}/clean_install_name.py ${{ steps.paths.outputs.dst }}
       shell: bash -el {0}
     - name: Graft against provided_path (macOS, no conda)
       if: runner.os == 'macOS' && inputs.provided_path != ''
       run: |
-        [ "${{ inputs.source_path }}" -ef "${{ inputs.destination_path }}" ] || { mkdir -p "${{ inputs.destination_path }}" && cp -a "${{ inputs.source_path }}/." "${{ inputs.destination_path }}/"; }
-        python3 ${{ github.action_path }}/graft_provided_macos.py "${{ inputs.destination_path }}" "${{ inputs.provided_path }}" "${{ inputs.skip_libs }}" "${{ inputs.search_paths }}"
+        python3 ${{ github.action_path }}/graft_provided_macos.py "${{ steps.paths.outputs.dst }}" "${{ inputs.provided_path }}/casadi" "${{ inputs.skip_libs }}" "${{ inputs.search_paths }}"
       shell: bash
     - name: Copy licenses
       if: runner.os == 'macOS' && inputs.provided_path == ''
-      run: cp "$(find /Users/runner/miniconda3/pkgs -path '*/bzip2-*/info/licenses/LICENSE' -print -quit)" ${{ inputs.destination_path }}/include/licenses/LICENSE.bzip2.txt
+      run: cp "$(find /Users/runner/miniconda3/pkgs -path '*/bzip2-*/info/licenses/LICENSE' -print -quit)" ${{ steps.paths.outputs.dst }}/include/licenses/LICENSE.bzip2.txt
       shell: bash -el {0}
+    - name: Overlay the stage
+      id: overlay
+      if: inputs.provided_path != ''
+      run: |
+        [ "${{ inputs.source_path }}" -ef "${{ inputs.destination_path }}" ] || { mkdir -p "${{ inputs.destination_path }}" && cp -a "${{ inputs.source_path }}/." "${{ inputs.destination_path }}/"; }
+        python3 ${{ github.action_path }}/stage_overlay.py assemble "${{ inputs.destination_path }}" "${{ inputs.provided_path }}/casadi" "${{ inputs.provided_path }}/manifest.txt" .ug-new
+        mv .ug-new.txt "$RUNNER_TEMP/new_files.txt" && rm -rf .ug-new
+        echo "new_files=$RUNNER_TEMP/new_files.txt" >> $GITHUB_OUTPUT
+      shell: bash
