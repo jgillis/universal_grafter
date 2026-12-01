@@ -80,9 +80,15 @@ for d, _, files in os.walk(root):
                 target = "@rpath/" + os.path.basename(real)
             if dep != target:
                 args += ["-change", dep, target]
+        # A repeated -delete_rpath is an error and removes one copy only: duplicates go in later calls
+        deleted, dups = set(), []
         for r in rpaths:
             if not r.startswith("@"):
-                args += ["-delete_rpath", r]
+                if r in deleted:
+                    dups.append(r)
+                else:
+                    deleted.add(r)
+                    args += ["-delete_rpath", r]
         if "@loader_path" not in rpaths and any(a.startswith("@rpath/") for a in deps + args):
             args += ["-add_rpath", "@loader_path"]
         if ident is not None and (ident.startswith("/Users") or "/" not in ident):
@@ -91,6 +97,8 @@ for d, _, files in os.walk(root):
             continue
         print(f"{path}: {' '.join(args)}")
         subprocess.run(["install_name_tool"] + args + [path], check=True)
+        for r in dups:
+            subprocess.run(["install_name_tool", "-delete_rpath", r, path], check=True)
         if subprocess.run(["codesign", "--verify", path], capture_output=True).returncode:
             subprocess.run(["codesign", "--force", "--sign", "-", path], check=True)
 

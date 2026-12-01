@@ -18,7 +18,8 @@ def entries(root):
                 yield os.path.relpath(p, root)
 
 def digest(p):
-    if os.path.islink(p):
+    # By content: archives without symlink support turn links into copies
+    if not os.path.exists(p):
         return "link:" + os.readlink(p)
     with open(p, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
