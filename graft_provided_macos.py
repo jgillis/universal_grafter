@@ -34,7 +34,12 @@ def load_commands(path):
     return ident, deps, rpaths
 
 def resolve(dep, path, rpaths):
+    # Like dyld with DYLD_LIBRARY_PATH=search_paths (as delocate runs): leaf name lookup comes first
     d = os.path.dirname(path)
+    for s in search:
+        c = s + "/" + os.path.basename(dep)
+        if os.path.exists(c):
+            return os.path.realpath(c)
     if dep.startswith("@rpath/"):
         name = dep[len("@rpath/"):]
         cands = [r.replace("@loader_path", d) + "/" + name for r in rpaths] + [s + "/" + name for s in search]
@@ -56,19 +61,18 @@ for d, _, files in os.walk(root):
         ident, deps, rpaths = load_commands(path)
         args = []
         for dep in deps:
-            if dep.startswith("/usr/lib/") or dep.startswith("/System/"):
-                continue
             base = os.path.basename(dep)
-            if base in provided:
+            if base in provided and not dep.startswith(("/usr/lib/", "/System/")):
                 target = "@rpath/" + base
             elif any(s in dep for s in skip):
                 continue
             else:
                 real = resolve(dep, path, rpaths)
                 if real is None:
-                    errors.append(f"{path}: {dep} not found")
+                    if not dep.startswith(("/usr/lib/", "/System/")):
+                        errors.append(f"{path}: {dep} not found")
                     continue
-                if real.startswith(os.path.realpath(root) + "/"):
+                if real.startswith(("/usr/lib/", "/System/", os.path.realpath(root) + "/")):
                     continue
                 if os.path.basename(real) not in provided:
                     errors.append(f"{path}: {dep} ({real}) is not provided")
