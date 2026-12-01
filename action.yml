@@ -26,14 +26,31 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # Native grafting env on macOS, even if the caller exported CONDA_SUBDIR for a cross target
     - uses: conda-incubator/setup-miniconda@77236efeba76d591229f44c36f2469426cc33dec
+      if: runner.os == 'macOS'
+      with:
+        python-version: 3.9
+        auto-update-conda: true
+        channels: conda-forge, anaconda
+        activate-environment: grafting
+      env:
+        CONDA_SUBDIR: ${{ runner.arch == 'ARM64' && 'osx-arm64' || 'osx-64' }}
+    - run: conda install -n grafting -y pip wheel setuptools
+      if: runner.os == 'macOS'
+      shell: bash -el {0}
+      env:
+        CONDA_SUBDIR: ${{ runner.arch == 'ARM64' && 'osx-arm64' || 'osx-64' }}
+    - uses: conda-incubator/setup-miniconda@77236efeba76d591229f44c36f2469426cc33dec
+      if: runner.os != 'macOS'
       with:
         python-version: 3.9
         auto-update-conda: true
         channels: conda-forge, anaconda
         activate-environment: grafting
     - run: conda install -n grafting -y pip wheel setuptools
-      shell: bash -el {0}  
+      if: runner.os != 'macOS'
+      shell: bash -el {0}
     - run: |
         echo "runner.os  ${{ runner.os }}"
       shell: bash -el {0}
