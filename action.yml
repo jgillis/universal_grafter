@@ -32,7 +32,7 @@ runs:
   steps:
     # Native grafting env on macOS, even if the caller exported CONDA_SUBDIR for a cross target
     - uses: conda-incubator/setup-miniconda@77236efeba76d591229f44c36f2469426cc33dec
-      if: runner.os == 'macOS'
+      if: runner.os == 'macOS' && inputs.provided_path == ''
       with:
         python-version: 3.9
         auto-update-conda: true
@@ -41,7 +41,7 @@ runs:
       env:
         CONDA_SUBDIR: ${{ runner.arch == 'ARM64' && 'osx-arm64' || 'osx-64' }}
     - run: conda install -n grafting -y pip wheel setuptools
-      if: runner.os == 'macOS'
+      if: runner.os == 'macOS' && inputs.provided_path == ''
       shell: bash -el {0}
       env:
         CONDA_SUBDIR: ${{ runner.arch == 'ARM64' && 'osx-arm64' || 'osx-64' }}
@@ -59,6 +59,7 @@ runs:
         echo "runner.os  ${{ runner.os }}"
       shell: bash -el {0}
     - run: pip install wheel==0.31.1
+      if: runner.os != 'macOS' || inputs.provided_path == ''
       shell: bash -el {0}
     - run: sudo apt update && sudo apt install chrpath -y
       shell: bash
@@ -81,31 +82,35 @@ runs:
            echo "wheel_name=$wheel_name" >> $GITHUB_ENV
       shell: bash -el {0}
       id: create-wheel
+      if: runner.os != 'macOS' || inputs.provided_path == ''
     - name: Repair wheel
       if: runner.os == 'Linux'
       run: |
         ${{ github.action_path }}/graft_linux.sh ${{ inputs.dockcross }} ${{ env.wheel_name }} ${{ steps.skip.outputs.libs }}
       shell: bash -el {0}
     - name: Repair wheel
-      if: runner.os == 'macOS'
+      if: runner.os == 'macOS' && inputs.provided_path == ''
       run: |
         pip install git+https://github.com/jgillis/delocate.git@master
         DYLD_LIBRARY_PATH=${{ inputs.search_paths }} delocate-wheel -k -w . -L "" --skip-libs "${{ steps.skip.outputs.libs }}" ${{ env.wheel_name }}
       shell: bash -el {0}
     - name: Extract repaired wheel to {{ inputs.destination_path }}
+      if: runner.os != 'macOS' || inputs.provided_path == ''
       run: |
          unzip ${{ env.wheel_name }} -d ${{ inputs.destination_path }}
          cp -r ${{ inputs.destination_path }}/dummy/* ${{ inputs.destination_path }}
          rm -rf ${{ inputs.destination_path }}/dummy ${{ inputs.destination_path }}/dummy-1.0.dist-info
       shell: bash
     - name: Repair install names
-      if: runner.os == 'macOS'
+      if: runner.os == 'macOS' && inputs.provided_path == ''
       run: python ${{ github.action_path }}/clean_install_name.py ${{ inputs.destination_path }}
       shell: bash -el {0}
-    - name: Clean rpaths
+    - name: Graft against provided_path (macOS, no conda)
       if: runner.os == 'macOS' && inputs.provided_path != ''
-      run: python ${{ github.action_path }}/clean_rpaths.py ${{ inputs.destination_path }}
-      shell: bash -el {0}
+      run: |
+        [ "${{ inputs.source_path }}" -ef "${{ inputs.destination_path }}" ] || { mkdir -p "${{ inputs.destination_path }}" && cp -a "${{ inputs.source_path }}/." "${{ inputs.destination_path }}/"; }
+        python3 ${{ github.action_path }}/graft_provided_macos.py "${{ inputs.destination_path }}" "${{ inputs.provided_path }}" "${{ inputs.skip_libs }}" "${{ inputs.search_paths }}"
+      shell: bash
     - name: Copy licenses
       if: runner.os == 'macOS' && inputs.provided_path == ''
       run: cp "$(find /Users/runner/miniconda3/pkgs -path '*/bzip2-*/info/licenses/LICENSE' -print -quit)" ${{ inputs.destination_path }}/include/licenses/LICENSE.bzip2.txt
