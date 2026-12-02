@@ -29,7 +29,7 @@ inputs:
     required: false
     default: ''
   provided_path:
-    description: 'Stage made with install_from: only files of source_path that differ from it are grafted, its grafted files are overlaid'
+    description: 'Stage made with install_from (full graft if absent): only files of source_path that differ from it are grafted, its grafted files are overlaid'
     required: false
     default: ''
 outputs:
@@ -58,19 +58,21 @@ runs:
           python3 ${{ github.action_path }}/stage_overlay.py manifest "${{ inputs.destination_path }}/casadi" "${{ inputs.destination_path }}/manifest.txt"
           echo "src=${{ inputs.destination_path }}/casadi" >> $GITHUB_OUTPUT
           echo "dst=${{ inputs.destination_path }}/casadi" >> $GITHUB_OUTPUT
-        elif [ -n "${{ inputs.provided_path }}" ]; then
+        elif [ -f "${{ inputs.provided_path }}/manifest.txt" ]; then
+          echo "provided=yes" >> $GITHUB_OUTPUT
           rm -rf .ug-new
           python3 ${{ github.action_path }}/stage_overlay.py split "${{ inputs.source_path }}" "${{ inputs.provided_path }}/manifest.txt" .ug-new
           echo "src=.ug-new" >> $GITHUB_OUTPUT
           echo "dst=.ug-new" >> $GITHUB_OUTPUT
         else
+          [ -z "${{ inputs.provided_path }}" ] || echo "No stage in ${{ inputs.provided_path }}: full graft"
           echo "src=${{ inputs.source_path }}" >> $GITHUB_OUTPUT
           echo "dst=${{ inputs.destination_path }}" >> $GITHUB_OUTPUT
         fi
       shell: bash
     # Native grafting env on macOS, even if the caller exported CONDA_SUBDIR for a cross target
     - uses: conda-incubator/setup-miniconda@77236efeba76d591229f44c36f2469426cc33dec
-      if: runner.os == 'macOS' && inputs.provided_path == ''
+      if: runner.os == 'macOS' && steps.paths.outputs.provided != 'yes'
       with:
         python-version: 3.9
         auto-update-conda: true
@@ -79,7 +81,7 @@ runs:
       env:
         CONDA_SUBDIR: ${{ runner.arch == 'ARM64' && 'osx-arm64' || 'osx-64' }}
     - run: conda install -n grafting -y pip wheel setuptools
-      if: runner.os == 'macOS' && inputs.provided_path == ''
+      if: runner.os == 'macOS' && steps.paths.outputs.provided != 'yes'
       shell: bash -el {0}
       env:
         CONDA_SUBDIR: ${{ runner.arch == 'ARM64' && 'osx-arm64' || 'osx-64' }}
@@ -97,7 +99,7 @@ runs:
         echo "runner.os  ${{ runner.os }}"
       shell: bash -el {0}
     - run: pip install wheel==0.31.1
-      if: runner.os != 'macOS' || inputs.provided_path == ''
+      if: runner.os != 'macOS' || steps.paths.outputs.provided != 'yes'
       shell: bash -el {0}
     - run: sudo apt update && sudo apt install chrpath -y
       shell: bash
@@ -109,7 +111,7 @@ runs:
       id: skip
       run: |
         skip="${{ inputs.skip_libs }}"
-        [ -n "${{ inputs.provided_path }}" ] && skip="$skip:$(${{ github.action_path }}/provided_libs.sh ${{ inputs.provided_path }}/casadi)"
+        [ "${{ steps.paths.outputs.provided }}" = yes ] && skip="$skip:$(${{ github.action_path }}/provided_libs.sh ${{ inputs.provided_path }}/casadi)"
         echo "libs=$skip" >> $GITHUB_OUTPUT
       shell: bash
     - name: Create dummy wheel from {{ inputs.source_path }}
@@ -120,41 +122,41 @@ runs:
            echo "wheel_name=$wheel_name" >> $GITHUB_ENV
       shell: bash -el {0}
       id: create-wheel
-      if: runner.os != 'macOS' || inputs.provided_path == ''
+      if: runner.os != 'macOS' || steps.paths.outputs.provided != 'yes'
     - name: Repair wheel
       if: runner.os == 'Linux'
       run: |
         ${{ github.action_path }}/graft_linux.sh ${{ inputs.dockcross }} ${{ env.wheel_name }} ${{ steps.skip.outputs.libs }}
       shell: bash -el {0}
     - name: Repair wheel
-      if: runner.os == 'macOS' && inputs.provided_path == ''
+      if: runner.os == 'macOS' && steps.paths.outputs.provided != 'yes'
       run: |
         pip install git+https://github.com/jgillis/delocate.git@master
         DYLD_LIBRARY_PATH=${{ inputs.search_paths }} delocate-wheel -k -w . -L "" --skip-libs "${{ steps.skip.outputs.libs }}" ${{ env.wheel_name }}
       shell: bash -el {0}
     - name: Extract repaired wheel to {{ inputs.destination_path }}
-      if: runner.os != 'macOS' || inputs.provided_path == ''
+      if: runner.os != 'macOS' || steps.paths.outputs.provided != 'yes'
       run: |
          unzip ${{ env.wheel_name }} -d ${{ steps.paths.outputs.dst }}
          cp -r ${{ steps.paths.outputs.dst }}/dummy/* ${{ steps.paths.outputs.dst }}
          rm -rf ${{ steps.paths.outputs.dst }}/dummy ${{ steps.paths.outputs.dst }}/dummy-1.0.dist-info
       shell: bash
     - name: Repair install names
-      if: runner.os == 'macOS' && inputs.provided_path == ''
+      if: runner.os == 'macOS' && steps.paths.outputs.provided != 'yes'
       run: python ${{ github.action_path }}/clean_install_name.py ${{ steps.paths.outputs.dst }}
       shell: bash -el {0}
     - name: Graft against provided_path (macOS, no conda)
-      if: runner.os == 'macOS' && inputs.provided_path != ''
+      if: runner.os == 'macOS' && steps.paths.outputs.provided == 'yes'
       run: |
         python3 ${{ github.action_path }}/graft_provided_macos.py "${{ steps.paths.outputs.dst }}" "${{ inputs.provided_path }}/casadi" "${{ inputs.skip_libs }}" "${{ inputs.search_paths }}"
       shell: bash
     - name: Copy licenses
-      if: runner.os == 'macOS' && inputs.provided_path == ''
+      if: runner.os == 'macOS' && steps.paths.outputs.provided != 'yes'
       run: cp "$(find /Users/runner/miniconda3/pkgs -path '*/bzip2-*/info/licenses/LICENSE' -print -quit)" ${{ steps.paths.outputs.dst }}/include/licenses/LICENSE.bzip2.txt
       shell: bash -el {0}
     - name: Overlay the stage
       id: overlay
-      if: inputs.provided_path != ''
+      if: steps.paths.outputs.provided == 'yes'
       run: |
         [ "${{ inputs.source_path }}" -ef "${{ inputs.destination_path }}" ] || { mkdir -p "${{ inputs.destination_path }}" && cp -a "${{ inputs.source_path }}/." "${{ inputs.destination_path }}/"; }
         python3 ${{ github.action_path }}/stage_overlay.py assemble "${{ inputs.destination_path }}" "${{ inputs.provided_path }}/casadi" "${{ inputs.provided_path }}/manifest.txt" .ug-new
